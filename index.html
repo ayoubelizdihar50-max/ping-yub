@@ -1,0 +1,491 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AYOUB PING PONG</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#050914;color:white;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block}
+#menu{
+ position:fixed;inset:0;z-index:5;display:flex;align-items:center;
+ justify-content:center;background:radial-gradient(circle,#172b48,#050914 75%);
+}
+.panel{width:min(92%,440px);padding:28px;background:#101d31;
+ border:1px solid #31547b;border-radius:22px;text-align:center;
+ box-shadow:0 15px 60px #000b}
+h1{font-size:35px;letter-spacing:2px;margin:5px 0;color:#55c9ff}
+.sub{color:#a9c5dc;margin-bottom:25px}
+button,select{width:100%;padding:14px;margin:7px 0;border:0;
+ border-radius:12px;font-size:16px;font-weight:bold}
+button{background:#159be4;color:white}
+button.secondary{background:#263c58}
+select{background:#263c58;color:white}
+#hud{position:fixed;top:12px;left:0;width:100%;z-index:2;
+ display:none;text-align:center;pointer-events:none}
+#score{font-size:38px;font-weight:bold;text-shadow:0 3px 8px #000}
+#info{font-size:13px;color:#c5d8ed}
+#serve{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);
+ z-index:3;display:none;width:190px;background:#11a7ee}
+#back{position:fixed;top:12px;left:12px;width:auto;padding:10px 15px;
+ z-index:4;display:none;background:#263c58}
+#message{position:fixed;top:43%;width:100%;text-align:center;
+ font-size:23px;font-weight:bold;pointer-events:none;text-shadow:0 3px 8px black}
+#controls{position:fixed;bottom:8px;left:0;width:100%;text-align:center;
+ color:#d5e7f8;font-size:12px;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div id="menu">
+ <div class="panel">
+  <h1>AYOUB PING PONG</h1>
+  <div class="sub">3D TABLE TENNIS EXPERIENCE</div>
+  <button onclick="startGame('easy')">JUGAR CONTRA BOT · FÁCIL</button>
+  <button onclick="startGame('medium')">JUGAR CONTRA BOT · MEDIO</button>
+  <button onclick="startGame('hard')">JUGAR CONTRA BOT · DIFÍCIL</button>
+  <button class="secondary" onclick="startGame('local')">DOS JUGADORES · MISMO DISPOSITIVO</button>
+  <p style="font-size:12px;color:#9eb4ca">
+   Partidas a 11 puntos · Estadios 3D · Controles táctiles
+  </p>
+ </div>
+</div>
+
+<div id="hud">
+ <div id="score">0 - 0</div>
+ <div id="info">AYOUB PING PONG</div>
+</div>
+<button id="back" onclick="backMenu()">MENÚ</button>
+<button id="serve" onclick="serveBall()">SACAR</button>
+<div id="message"></div>
+<div id="controls"></div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+let scene,camera,renderer,clock;
+let ball,paddle1,paddle2,table,net;
+let mode='easy',score1=0,score2=0;
+let running=false,waitingServe=true;
+let ballVelocity=new THREE.Vector3();
+let ballSpeed=8;
+let playerX=0,botX=0;
+let pointerDown=null;
+let lastHit=0;
+let stadiumObjects=[];
+let soundEnabled=true;
+
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+init();
+
+function init(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x07101e);
+ scene.fog=new THREE.Fog(0x07101e,18,42);
+
+ camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,100);
+ camera.position.set(0,10,13);
+ camera.lookAt(0,0,0);
+
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.shadowMap.enabled=true;
+ renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+ renderer.outputColorSpace=THREE.SRGBColorSpace;
+ document.body.appendChild(renderer.domElement);
+
+ clock=new THREE.Clock();
+
+ const ambient=new THREE.HemisphereLight(0xb9d9ff,0x172033,2);
+ scene.add(ambient);
+
+ const mainLight=new THREE.DirectionalLight(0xffffff,3);
+ mainLight.position.set(-5,12,8);
+ mainLight.castShadow=true;
+ scene.add(mainLight);
+
+ createStadium();
+ createTable();
+ createPaddles();
+ createBall();
+ createAudience();
+
+ window.addEventListener('resize',resize);
+ renderer.domElement.addEventListener('pointerdown',onPointerDown);
+ renderer.domElement.addEventListener('pointermove',onPointerMove);
+ renderer.domElement.addEventListener('pointerup',onPointerUp);
+
+ animate();
+}
+
+function material(color,roughness=.65,metalness=0){
+ return new THREE.MeshStandardMaterial({color,roughness,metalness});
+}
+
+function box(w,h,d,x,y,z,color,roughness=.7){
+ const mesh=new THREE.Mesh(
+  new THREE.BoxGeometry(w,h,d),material(color,roughness)
+ );
+ mesh.position.set(x,y,z);
+ mesh.castShadow=true;
+ mesh.receiveShadow=true;
+ scene.add(mesh);
+ return mesh;
+}
+
+function createStadium(){
+ const floor= new THREE.Mesh(
+  new THREE.PlaneGeometry(45,45),
+  material(0x111e31)
+ );
+ floor.rotation.x=-Math.PI/2;
+ floor.position.y=-.12;
+ floor.receiveShadow=true;
+ scene.add(floor);
+
+ // Paredes y paneles del pabellón
+ for(let i=0;i<12;i++){
+  const angle=i*Math.PI/6;
+  const x=Math.sin(angle)*19;
+  const z=Math.cos(angle)*19;
+  const wall=box(7,7,.35,x,3.3,z,0x172c48);
+  wall.rotation.y=angle;
+ }
+
+ // Focos del estadio
+ for(let i=0;i<8;i++){
+  const angle=i*Math.PI/4;
+  const light=new THREE.PointLight(0x75bfff,35,18);
+  light.position.set(Math.sin(angle)*9,7,Math.cos(angle)*9);
+  scene.add(light);
+ }
+}
+
+function createTable(){
+ // Patas
+ for(const x of [-1.25,1.25]){
+  for(const z of [-2.4,2.4]){
+   box(.13,.72,.13,x,-.38,z,0x252c37);
+  }
+ }
+
+ // Tablero
+ table=box(2.74,.16,5.48,0,0,0,0x0757a8,.35);
+ table.material.metalness=.1;
+
+ // Líneas blancas
+ const lineMat=material(0xffffff,.5);
+ function line(w,h,d,x,y,z){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),lineMat);
+  m.position.set(x,y,z);
+  scene.add(m);
+ }
+ line(.035,.012,5.35,-1.34,.087,0);
+ line(.035,.012,5.35,1.34,.087,0);
+ line(2.68,.012,.035,0,.087,-2.68);
+ line(2.68,.012,.035,0,.087,2.68);
+ line(2.68,.012,.025,0,.088,0);
+
+ // Red
+ net=box(2.78,.23,.035,0,.28,0,0xe6edf5);
+ for(const x of [-1.39,1.39]){
+  box(.035,.35,.035,x,.26,0,0x202c3b);
+ }
+}
+
+function createPaddles(){
+ paddle1=new THREE.Group();
+ const body=new THREE.Mesh(
+  new THREE.CylinderGeometry(.24,.24,.075,40),
+  material(0xe52b43,.35)
+ );
+ body.rotation.x=Math.PI/2;
+ paddle1.add(body);
+ const handle=box(.12,.07,.45,0,0,.27,0x9b5b2b);
+ paddle1.add(handle);
+ paddle1.position.set(0,.35,2.35);
+ scene.add(paddle1);
+
+ paddle2=new THREE.Group();
+ const body2=new THREE.Mesh(
+  new THREE.CylinderGeometry(.24,.24,.075,40),
+  material(0x22b8ed,.35)
+ );
+ body2.rotation.x=Math.PI/2;
+ paddle2.add(body2);
+ const handle2=new THREE.Mesh(
+  new THREE.BoxGeometry(.12,.07,.45),material(0x9b5b2b)
+ );
+ handle2.position.z=.27;
+ paddle2.add(handle2);
+ paddle2.position.set(0,.35,-2.35);
+ scene.add(paddle2);
+}
+
+function createBall(){
+ ball=new THREE.Mesh(
+  new THREE.SphereGeometry(.105,32,32),
+  new THREE.MeshStandardMaterial({
+   color:0xffffff,roughness:.2,emissive:0x333333
+  })
+ );
+ ball.castShadow=true;
+ scene.add(ball);
+ ball.position.set(0,.65,2.35);
+}
+
+function createAudience(){
+ // Gradas con pequeñas figuras animadas
+ for(let row=0;row<3;row++){
+  for(let i=0;i<36;i++){
+   const angle=i*Math.PI*2/36;
+   const radius=7.5+row*.65;
+   const x=Math.sin(angle)*radius;
+   const z=Math.cos(angle)*radius;
+   const y=.3+row*.35;
+   const color=[0x4ca6e8,0xf2bd53,0xe66b81,0xd7e5f5][i%4];
+   const person=new THREE.Mesh(
+    new THREE.SphereGeometry(.11,10,10),
+    material(color)
+   );
+   person.position.set(x,y,z);
+   scene.add(person);
+   stadiumObjects.push(person);
+  }
+ }
+}
+
+function startGame(selectedMode){
+ mode=selectedMode;
+ score1=0;score2=0;
+ running=true;
+ waitingServe=true;
+ playerX=0;botX=0;
+ $('menu').style.display='none';
+ $('hud').style.display='block';
+ $('back').style.display='block';
+ $('serve').style.display='block';
+ $('controls').style.display='block';
+ $('info').textContent=mode==='local'
+  ?'JUGADOR 1: PARTE INFERIOR · JUGADOR 2: PARTE SUPERIOR'
+  :'AYOUB VS BOT · PRIMERO A 11';
+ $('message').textContent='¡PREPARADO!';
+ updateScore();
+ resetBall();
+}
+
+function backMenu(){
+ running=false;
+ $('menu').style.display='flex';
+ $('hud').style.display='none';
+ $('back').style.display='none';
+ $('serve').style.display='none';
+ $('controls').style.display='none';
+ $('message').textContent='';
+}
+
+function updateScore(){
+ $('score').textContent=score1+' - '+score2;
+}
+
+function resetBall(){
+ waitingServe=true;
+ ball.position.set(playerX,.65,2.35);
+ ballVelocity.set(0,0,0);
+ $('serve').style.display='block';
+ $('message').textContent='PULSA SACAR';
+}
+
+function serveBall(){
+ if(!running||!waitingServe)return;
+ waitingServe=false;
+ $('serve').style.display='none';
+ $('message').textContent='';
+ const direction=(Math.random()-.5)*.8;
+ ballVelocity.set(direction,0,-ballSpeed);
+ ball.position.set(playerX,.65,2.35);
+ playSound(520,.07);
+}
+
+function point(player){
+ if(!running)return;
+ if(player===1)score1++;else score2++;
+ updateScore();
+ playSound(player===1?720:300,.18);
+
+ if(score1>=11||score2>=11){
+  $('message').textContent=score1>score2?'¡HAS GANADO!':'¡HA GANADO EL RIVAL!';
+  waitingServe=true;
+  $('serve').style.display='none';
+  setTimeout(()=>{
+   if(running){
+    score1=0;score2=0;updateScore();
+    $('message').textContent='NUEVA PARTIDA';
+    resetBall();
+   }
+  },2200);
+ }else{
+  $('message').textContent=player===1?'¡PUNTO PARA TI!':'PUNTO PARA EL RIVAL';
+  resetBall();
+ }
+}
+
+function onPointerDown(e){
+ pointerDown={x:e.clientX,y:e.clientY,time:performance.now()};
+ movePlayer(e);
+}
+
+function onPointerMove(e){
+ if(!pointerDown)return;
+ movePlayer(e);
+}
+
+function onPointerUp(e){
+ if(!pointerDown)return;
+ const dx=e.clientX-pointerDown.x;
+ const dy=e.clientY-pointerDown.y;
+ if(waitingServe && running && Math.abs(dx)+Math.abs(dy)>12){
+  serveBall();
+  ballVelocity.x=clamp(dx/innerWidth*5,-3,3);
+  ballVelocity.z=-ballSpeed;
+ }
+ pointerDown=null;
+}
+
+function movePlayer(e){
+ const x=(e.clientX/innerWidth-.5)*2;
+ if(mode==='local'){
+  if(e.clientY>innerHeight*.5){
+   playerX=clamp(x*1.35,-1.12,1.12);
+  }else{
+   botX=clamp(x*1.35,-1.12,1.12);
+  }
+ }else{
+  playerX=clamp(x*1.35,-1.12,1.12);
+ }
+}
+
+function updateAI(dt){
+ if(mode==='local')return;
+ const difficulty=mode==='easy'?.55:mode==='medium'?.8:1;
+ const target=ball.position.z<0?ball.position.x:0;
+ const speed=(mode==='easy'?1.7:mode==='medium'?2.8:4.2);
+ botX+=clamp(target-botX,-speed*dt,speed*dt)*difficulty;
+ botX=clamp(botX,-1.12,1.12);
+}
+
+function updateBall(dt){
+ if(waitingServe)return;
+
+ ballVelocity.y-=9.8*dt;
+ ball.position.addScaledVector(ballVelocity,dt);
+
+ // Rebote en la mesa
+ if(ball.position.y<.19 && Math.abs(ball.position.z)<2.75){
+  ball.position.y=.19;
+  ballVelocity.y=Math.abs(ballVelocity.y)*.78;
+  ballVelocity.x*=.98;
+  playSound(240,.035);
+ }
+
+ // Rebote en los laterales
+ if(Math.abs(ball.position.x)>1.34){
+  ball.position.x=clamp(ball.position.x,-1.34,1.34);
+  ballVelocity.x*=-.85;
+  playSound(180,.03);
+ }
+
+ // Red
+ if(Math.abs(ball.position.z)<.09 && ball.position.y<.55){
+  ballVelocity.z*=-.65;
+  ballVelocity.y=Math.max(ballVelocity.y,1.5);
+ }
+
+ // Contacto con pala inferior
+ if(ball.position.z>2.18 && ball.position.z<2.55 &&
+    ballVelocity.z>0 && Math.abs(ball.position.x-playerX)<.42 &&
+    ball.position.y<.85 && ball.position.y>.18){
+  hitPaddle(playerX,1);
+ }
+
+ // Contacto con pala superior
+ if(ball.position.z< -2.18 && ball.position.z> -2.55 &&
+    ballVelocity.z<0 && Math.abs(ball.position.x-botX)<.42 &&
+    ball.position.y<.85 && ball.position.y>.18){
+  hitPaddle(botX,-1);
+ }
+
+ if(ball.position.z>3.1)point(2);
+ if(ball.position.z< -3.1)point(1);
+
+ // Efecto de giro
+ ball.rotation.x+=ballVelocity.z*dt*2;
+ ball.rotation.z+=ballVelocity.x*dt*2;
+}
+
+function hitPaddle(x,direction){
+ if(performance.now()-lastHit<180)return;
+ lastHit=performance.now();
+ const offset=ball.position.x-x;
+ const power=clamp(Math.abs(offset)*2,0,1);
+ ballVelocity.z=-direction*(7+power*2);
+ ballVelocity.x=offset*3;
+ ballVelocity.y=2.8+Math.random()*.7;
+ ball.position.z=direction*2.15;
+ playSound(400,.06);
+}
+
+function playSound(freq,duration){
+ if(!soundEnabled)return;
+ try{
+  const AudioContext=window.AudioContext||window.webkitAudioContext;
+  const ctx=new AudioContext();
+  const osc=ctx.createOscillator();
+  const gain=ctx.createGain();
+  osc.frequency.value=freq;
+  osc.type='sine';
+  gain.gain.setValueAtTime(.08,ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+duration);
+  osc.connect(gain);gain.connect(ctx.destination);
+  osc.start();osc.stop(ctx.currentTime+duration);
+  osc.onended=()=>ctx.close();
+ }catch(e){}
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.035);
+
+ if(running){
+  updateAI(dt);
+  updateBall(dt);
+
+  paddle1.position.x+=(playerX-paddle1.position.x)*.22;
+  paddle2.position.x+=(botX-paddle2.position.x)*.15;
+
+  if(waitingServe){
+   ball.position.x=playerX;
+   ball.position.z=2.35;
+  }
+
+  stadiumObjects.forEach((p,i)=>{
+   p.position.y=.3+(Math.sin(performance.now()*.002+i)*.025);
+  });
+ }
+
+ renderer.render(scene,camera);
+}
+
+function resize(){
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+}
+</script>
+</body>
+</html>
